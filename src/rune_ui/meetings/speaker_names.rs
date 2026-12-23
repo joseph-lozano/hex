@@ -219,7 +219,7 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
     };
     let mut body = col()
         .key("names-body")
-        .gap(16.0)
+        .gap(12.0)
         .pt(4.0)
         .pb(16.0)
         .child(ld::card_title(p, shown_title(meeting)))
@@ -227,6 +227,7 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
             "names-hint",
             tr("Review names before saving. Clear a field to keep the number."),
         ));
+    let mut speakers = col().key("names-rows").gap(8.0);
     for (i, (v, field)) in editor
         .snapshot
         .voices
@@ -235,20 +236,28 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
         .enumerate()
     {
         let label = tr_fill("Speaker {}", &v.number.to_string());
-        let mut group = col()
-            .key(format!("names-row-{i}"))
-            .gap(6.0)
-            .child(body_heading(p, &format!("names-label-{i}"), &label))
+        let input = row()
+            .key(format!("names-input-{i}"))
+            .center_y()
+            .gap(8.0)
+            .child(
+                body_heading(p, &format!("names-label-{i}"), &label)
+                    .w(METRICS.fact_label_w)
+                    .wrap(),
+            )
             .child(
                 TextInput::new(field)
                     .label(&label)
-                    .placeholder(&label)
-                    .width(None)
+                    .width(Some(180.0))
+                    .height(24.0)
                     .disabled(editor.saving)
                     .on_edit_opt(move |ui: &mut Ui| ui.meetings.names.as_mut()?.fields.get_mut(i))
                     .build(p.k)
+                    .shrink()
+                    .min_w(0.0)
                     .key(format!("names-field-{i}")),
             );
+        let mut group = col().key(format!("names-row-{i}")).gap(2.0).child(input);
         if let Some(s) = editor
             .suggestions
             .iter()
@@ -256,8 +265,9 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
         {
             group = group.child(hint(&format!("names-evidence-{i}"), &s.evidence));
         }
-        body = body.child(group);
+        speakers = speakers.child(group);
     }
+    body = body.child(speakers);
     if let Some(message) = editor.message {
         body = body.child(hint("names-feedback", message));
     }
