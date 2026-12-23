@@ -80,6 +80,7 @@ pub mod retranscribe;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) mod runtime;
 pub(crate) mod seen_calls;
+pub(crate) mod speaker_names;
 mod speakers;
 pub(crate) mod sweep;
 pub mod tags;

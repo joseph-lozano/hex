@@ -99,6 +99,10 @@ pub fn meeting_retranscribe() -> bool {
     feature_on(Feature::MeetingRetranscribe)
 }
 
+pub fn suggest_speaker_names() -> bool {
+    feature_on(Feature::SuggestSpeakerNames)
+}
+
 /// Labs › Speaker diarization: cluster remote voices on `system.wav` into
 /// ephemeral per-meeting `Speaker 1`, `Speaker 2`, … turns when no
 /// higher-priority call-app adapter already named them (every OS; read at

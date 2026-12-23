@@ -318,6 +318,7 @@ define_features! {
     MeetingRetranscribe => labs(meeting_retranscribe), "meeting-retranscribe", Meetings, Everyone, EVERY, 20261210;
     ShortcutPicksMode => labs(shortcut_picks_mode), "shortcut-picks-mode", Shortcuts, Everyone, MACOS, 20261210;
     HistoryActions => labs(history_actions), "history-actions", History, Everyone, EVERY, 20261210;
+    SuggestSpeakerNames => labs(suggest_speaker_names), "suggest-speaker-names", Meetings, Everyone, EVERY, 20261223;
     SpeakerDiarization => labs(speaker_diarization), "speaker-diarization", Meetings, Everyone, EVERY, 20261210;
     CompositorShortcuts => labs(compositor_shortcuts), "compositor-shortcuts", Shortcuts, Everyone, LINUX, 20261210;
     OnlyMyLanguages => labs(only_my_languages), "only-my-languages", Models, Everyone, EVERY, 20261210, extra: ["labs.auto_languages"];

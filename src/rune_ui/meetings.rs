@@ -37,6 +37,7 @@ mod header;
 pub(in crate::rune_ui) mod radar_terms;
 mod selection;
 mod setup;
+pub(in crate::rune_ui) mod speaker_names;
 mod tags;
 
 use detail::*;
@@ -102,6 +103,7 @@ pub(super) struct Chapter {
 #[derive(Clone, Debug, Eq)]
 pub(super) enum Transcript {
     Loaded {
+        names: Option<std::sync::Arc<crate::meeting::speaker_names::Snapshot>>,
         turns: std::sync::Arc<[Turn]>,
         /// Lowercased turn texts joined by spaces, built once per loaded transcript.
         search: std::sync::Arc<str>,
@@ -112,9 +114,18 @@ pub(super) enum Transcript {
 impl PartialEq for Transcript {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Loaded { turns: left, .. }, Self::Loaded { turns: right, .. }) => {
-                std::sync::Arc::ptr_eq(left, right) || left == right
-            }
+            (
+                Self::Loaded {
+                    turns: left,
+                    names: a,
+                    ..
+                },
+                Self::Loaded {
+                    turns: right,
+                    names: b,
+                    ..
+                },
+            ) => a == b && (std::sync::Arc::ptr_eq(left, right) || left == right),
             (Self::Unavailable(left), Self::Unavailable(right)) => left == right,
             _ => false,
         }
@@ -132,6 +143,7 @@ impl Transcript {
             search.extend(turn.text.chars().flat_map(char::to_lowercase));
         }
         Self::Loaded {
+            names: None,
             turns: turns.into(),
             search: search.into(),
         }
@@ -291,6 +303,7 @@ pub(super) struct MeetingsPane {
     pub(super) search: TextEdit,
     pub(super) selected: Option<String>,
     pub(super) renaming: Option<String>,
+    pub(super) names: Option<speaker_names::Editor>,
     pub(super) rename: TextEdit,
     /// The meeting whose tags are being edited (Labs › Meeting tags).
     pub(super) tagging: Option<String>,
@@ -391,6 +404,7 @@ impl MeetingsPane {
             && !meetings.iter().any(|meeting| &meeting.id == selected)
         {
             self.selected = None;
+            self.names = None;
             self.selection.stop();
         }
         tags::keep_saved(&mut self.saved_tags, &mut meetings);
@@ -408,6 +422,7 @@ impl MeetingsPane {
 
     pub(super) fn select(&mut self, id: String) {
         if self.selected.as_deref() != Some(id.as_str()) {
+            self.names = None;
             self.renaming = None;
             self.tagging = None;
             self.delete_armed = None;
@@ -520,7 +535,7 @@ impl MeetingsPane {
 /// The pane's frame work: the audio file dialog's answer and the end of a
 /// copy button's "Copied". True when either changed what the pane shows.
 pub(super) fn poll(ui: &mut Ui, now: Instant, tx: &mut Tx) -> bool {
-    poll_import(ui) | poll_copied(ui, now, tx)
+    poll_import(ui) | poll_copied(ui, now, tx) | speaker_names::poll(ui)
 }
 
 /// Ends a copy button's "Copied" on time; true when that changed what shows.
@@ -552,6 +567,10 @@ pub(super) fn status_tag(p: Paint, status: Status, stop_pending: bool) -> Option
 /// itself, a rename, or a meeting delete's confirmation. False when none is
 /// waiting.
 pub(super) fn cancel_edit(ui: &mut Ui) -> bool {
+    if ui.meetings.names.is_some() {
+        speaker_names::close(ui);
+        return true;
+    }
     if ui.meetings.selection.escape() {
         return true;
     }
@@ -636,6 +655,7 @@ pub(super) fn select_view(ui: &mut Ui, view: View, tx: &mut Tx) {
     if ui.meetings.view != view {
         tx.settle();
         ui.leave_pane();
+        speaker_names::close(ui);
         ui.meetings.view = view;
         ui.meetings.renaming = None;
         ui.meetings.tagging = None;

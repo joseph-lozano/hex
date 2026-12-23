@@ -192,6 +192,45 @@ pub(crate) fn generate_notes(
     }
 }
 
+/// A one-shot, explicitly requested suggestion. Never use the manual notes
+/// fallback or switch providers while the excerpt is being prepared.
+pub(super) fn suggest_names<T: DeserializeOwned>(
+    selected: MeetingSummaries,
+    instructions: &str,
+    prompt: &str,
+    shape: &str,
+) -> Result<T, GenerationError> {
+    let timeout = Duration::from_secs(60);
+    let unavailable = || GenerationError::Failed("Speaker suggestions unavailable".into());
+    if selected == MeetingSummaries::Off || selected != crate::app_settings::meeting_summaries() {
+        return Err(unavailable());
+    }
+    let writer = decide(
+        selected,
+        on_this_mac,
+        crate::desktop::opencode_service::running,
+    )
+    .map_err(GenerationError::Failed)?;
+    if !super::speaker_names::enabled() || selected != crate::app_settings::meeting_summaries() {
+        return Err(unavailable());
+    }
+    match writer {
+        #[cfg(target_os = "macos")]
+        Writer::AppleIntelligence => {
+            let instructions = format!("{instructions} Return only JSON shaped like {shape}.");
+            let text =
+                crate::apple_intelligence::generate_text(&instructions, prompt, 0.0, timeout)?;
+            parse_json(&text)
+        }
+        Writer::OpenCode
+            if !crate::policy::Policy::current().locks(crate::policy::Lock::OpenCodeProcessing) =>
+        {
+            opencode(instructions, prompt, shape, timeout)
+        }
+        Writer::OpenCode => Err(unavailable()),
+    }
+}
+
 /// Only a meeting title.
 pub(crate) fn generate_title(
     instructions: &str,

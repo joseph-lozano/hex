@@ -1265,6 +1265,19 @@
       "title": "History actions"
     },
     {
+      "added": "2026-12-23",
+      "group": "meetings",
+      "groupTitle": "Meetings",
+      "id": "suggest-speaker-names",
+      "oses": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "summary": "Name numbered speakers yourself or ask your summary model for suggestions",
+      "title": "Suggest speaker names"
+    },
+    {
       "added": "2026-12-10",
       "group": "meetings",
       "groupTitle": "Meetings",

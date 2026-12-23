@@ -8,6 +8,9 @@ use crate::meeting::{Label, MeetingSource, Tracks};
 const SOURCE_ICON: f32 = 14.0;
 
 pub(super) fn detail(ui: &Ui, p: Paint, meeting: &Meeting, layer: &mut Vec<El>) -> El {
+    if let Some(panel) = speaker_names::panel(ui, p, meeting) {
+        return panel;
+    }
     let pane = &ui.meetings;
     let active = meeting.status.is_active();
     let copied = |what: &str| pane.copied(&meeting.id, what);
@@ -335,6 +338,16 @@ pub(super) fn overflow(ui: &Ui, p: Paint, meeting: &Meeting, layer: &mut Vec<El>
             ui.open = None;
             start_rename(ui, id.clone());
         }));
+        items += 1;
+    }
+    if speaker_names::offered(ui, meeting) {
+        let id = meeting.id.clone();
+        menu = menu.item(
+            MenuItem::new(tr("Name speakers…")).on_select(move |ui: &mut Ui| {
+                ui.open = None;
+                speaker_names::open(ui, &id);
+            }),
+        );
         items += 1;
     }
     if let Some(summary) = meeting.summary.clone() {

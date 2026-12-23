@@ -91,6 +91,7 @@ mod start_in_menu_bar;
 mod stills;
 mod strings;
 mod style;
+mod suggest_speaker_names;
 mod text_language;
 mod toggle_stop_immediately;
 mod traditional_chinese;
@@ -430,6 +431,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         navigation::TRANSLATIONS,
         screenshot_copy_closes::TRANSLATIONS,
         recording_shift_ink::TRANSLATIONS,
+        suggest_speaker_names::TRANSLATIONS,
         shortcuts::TRANSLATIONS,
         compositor_shortcuts::TRANSLATIONS,
         history_actions::TRANSLATIONS,

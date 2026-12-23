@@ -2006,6 +2006,35 @@ fn recording_starts_and_stops_from_the_header() {
     );
 }
 
+#[test]
+fn speaker_names_are_drafts_until_saved_and_manual_editing_works_without_a_model() {
+    let mut rt = runtime("meetings-speaker-names", true, PANE_SIZE);
+    assert!(rt.find("names-evidence-0").is_some());
+    tap(&mut rt, "names-cancel");
+    assert!(rt.find("names-save").is_none());
+    rt.state.settings.meetings.summaries = crate::app_settings::MeetingSummaries::Off;
+    refresh(&mut rt);
+    tap(&mut rt, "meeting-more");
+    let key = menu_item(&rt, "meeting-actions", "Name speakers…");
+    tap(&mut rt, &key);
+    assert!(rt.find("names-evidence-0").is_none());
+    assert!(rt.find("names-field-0").is_some());
+    assert!(rt.find("names-suggest").is_none());
+    tap(&mut rt, "names-field-0");
+    rt.paste("You");
+    refresh(&mut rt);
+    assert!(rt.find("names-invalid").is_some());
+    rt.paste("sef");
+    refresh(&mut rt);
+    assert!(rt.find("names-invalid").is_none());
+    tap(&mut rt, "names-save");
+    assert!(rt.state.meetings.names.is_none());
+    rt.state.settings.labs.suggest_speaker_names = false;
+    refresh(&mut rt);
+    tap(&mut rt, "meeting-more");
+    assert!(!texts(&rt).iter().any(|t| t == "Name speakers…"));
+}
+
 /// Rename is in the detail's ⋯ menu.
 fn rename(rt: &mut Runtime<Ui>) {
     tap(rt, "meeting-more");
@@ -2695,6 +2724,7 @@ fn platform_goldens() {
             "mac-settings",
             "mac-input-source-models",
             "meetings",
+            "meetings-speaker-names",
             "meetings-settings",
             "meetings-off",
             "meetings-recording",

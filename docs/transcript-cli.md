@@ -126,7 +126,14 @@ not by word timings: SRT numbers its cues, uses `HH:MM:SS,mmm` times, and
 prefixes the text `You:` or `Them:`; VTT starts with `WEBVTT`, uses
 `HH:MM:SS.mmm` times and `<v You>`/`<v Them>` voice tags, and escapes `&`, `<`,
 and `>`. A remote entry whose speaker the meeting has named carries that name
-in place of `Them` (macOS and Windows, `meetings.speaker_names`, Slack huddles). An end before its start is clamped to the start, entries with no text
+in place of `Them`. With Labs › Suggest speaker names enabled, open a completed
+meeting’s menu and choose **Name speakers…** to name numbered voices. Choose
+**Suggest names** to ask the configured summary model for suggestions from
+transcript excerpts. Only **Save** changes the labels. The numbers stay in
+`speakers[].voice` and the saved names have `from: "user"`. Clearing a name
+restores the numbered label. This applies to the current transcript only.
+
+An end before its start is clamped to the start, entries with no text
 are skipped, and blank lines and `-->` are removed from the text so a cue
 can't break.
 
@@ -209,7 +216,7 @@ is omitted unless Labs › Keep recordings still holds the entry's audio file,
 is omitted without `--from` or `--to`, `chapters`, which is omitted when a
 meeting has none, `chapter`, which is omitted without `--chapter`, and a
 meeting's `speakers` and an entry's `speaker`, which are omitted unless the
-meeting has named speakers (macOS and Windows, `meetings.speaker_names`), and a
+meeting has named or numbered speakers, and a
 meeting's `tags`, which is omitted while Labs › Meeting tags is off. `yearly`
 is always present in `hex history stats` output, which refuses while Labs ›
 Dictation stats is off.

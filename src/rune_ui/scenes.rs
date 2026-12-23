@@ -928,6 +928,11 @@ pub(super) const SCENES: &[Scene] = &[
         ui.meetings.select("preview-live".into());
         ui.pane = Pane::Meetings;
     }),
+    ("meetings-speaker-names", |ui| {
+        *ui = mac_fixture();
+        ui.pane = Pane::Meetings;
+        meetings::speaker_names::scene(ui);
+    }),
     ("meetings-actions", |ui| {
         *ui = mac_fixture();
         ui.open = Some(Menu::MeetingActions);

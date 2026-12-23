@@ -1125,6 +1125,11 @@ pub(super) const KEYS: &[Key] = &[
         "Labs: add and remove your own tags on finished meetings, filter the Recordings list by tag, and write tags to the exported Markdown's YAML frontmatter",
     ),
     key(
+        "labs.suggest_speaker_names",
+        Kind::Bool,
+        "Labs: name numbered speakers in a finished meeting and optionally ask the selected summary model for suggestions from the transcript",
+    ),
+    key(
         "labs.speaker_diarization",
         Kind::Bool,
         "Labs: tell remote speakers apart by voice in any meeting or imported recording as Speaker 1, Speaker 2, and so on, using ephemeral in-memory voice embeddings that never touch disk",

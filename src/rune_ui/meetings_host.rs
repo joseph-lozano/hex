@@ -126,6 +126,7 @@ struct FeedWorker {
 }
 
 struct CachedMeeting {
+    names_enabled: bool,
     source: std::sync::Arc<crate::meeting::query::Meeting>,
     transcript: Transcript,
     chapters: std::sync::Arc<[Chapter]>,
@@ -148,6 +149,7 @@ impl MeetingScanner {
             }
         };
         let scan = library.scan().map_err(|error| format!("{error:#}"))?;
+        let names_enabled = crate::meeting::speaker_names::enabled();
         let now_ms = (crate::desktop::events::now_ms() / 1_000) * 1_000;
         let root = library.root();
         let seen: std::collections::HashSet<&str> = scan
@@ -161,14 +163,18 @@ impl MeetingScanner {
             .iter()
             .map(|meeting| {
                 let (transcript, chapters) = match self.cached.get(&meeting.id) {
-                    Some(hit) if std::sync::Arc::ptr_eq(&hit.source, meeting) => {
+                    Some(hit)
+                        if hit.names_enabled == names_enabled
+                            && std::sync::Arc::ptr_eq(&hit.source, meeting) =>
+                    {
                         (hit.transcript.clone(), std::sync::Arc::clone(&hit.chapters))
                     }
                     _ => {
-                        let (transcript, chapters) = pane_content(meeting, now_ms);
+                        let (transcript, chapters) = pane_content(meeting, now_ms, names_enabled);
                         self.cached.insert(
                             meeting.id.clone(),
                             CachedMeeting {
+                                names_enabled,
                                 source: std::sync::Arc::clone(meeting),
                                 transcript: transcript.clone(),
                                 chapters: std::sync::Arc::clone(&chapters),
@@ -243,12 +249,24 @@ impl MeetingFeed {
 fn pane_content(
     meeting: &crate::meeting::query::Meeting,
     now_ms: u64,
+    names_enabled: bool,
 ) -> (Transcript, std::sync::Arc<[Chapter]>) {
-    let transcript = if meeting.entries.is_empty() && !meeting.warnings.is_empty() {
+    let mut transcript = if meeting.entries.is_empty() && !meeting.warnings.is_empty() {
         Transcript::Unavailable(meeting.warnings.join("\n"))
     } else {
         Transcript::loaded(turns(&meeting.entries, meeting.manifest.labels()))
     };
+    if meeting.source == crate::meeting::query::TranscriptSource::Final
+        && meeting.status == crate::meeting::MeetingStatus::Complete
+        && names_enabled
+        && let Transcript::Loaded { names, .. } = &mut transcript
+    {
+        *names = crate::meeting::speaker_names::Snapshot::new(
+            &meeting.manifest.speakers,
+            &meeting.entries,
+        )
+        .map(std::sync::Arc::new);
+    }
     let chapters = meeting
         .chapter_views(now_ms)
         .iter()
@@ -270,7 +288,8 @@ fn pane_meeting(
     root: &std::path::Path,
     now_ms: u64,
 ) -> Meeting {
-    let (transcript, chapters) = pane_content(meeting, now_ms);
+    let (transcript, chapters) =
+        pane_content(meeting, now_ms, crate::meeting::speaker_names::enabled());
     pane_meeting_with(meeting, root, now_ms, transcript, chapters)
 }
 
@@ -505,7 +524,7 @@ mod tests {
         assert_eq!(standup.status, Status::Interrupted, "an unlocked recording");
         let review = &meetings[1];
         assert_eq!(review.title, "Roadmap review");
-        let Transcript::Loaded { turns, search } = &review.transcript else {
+        let Transcript::Loaded { turns, search, .. } = &review.transcript else {
             panic!("the roadmap review has a transcript");
         };
         assert!(!turns[0].mine && turns[1].mine);
@@ -533,10 +552,12 @@ mod tests {
                 Transcript::Loaded {
                     turns: lt,
                     search: ls,
+                    ..
                 },
                 Transcript::Loaded {
                     turns: rt,
                     search: rs,
+                    ..
                 },
             ) = (&left.transcript, &right.transcript)
             {
