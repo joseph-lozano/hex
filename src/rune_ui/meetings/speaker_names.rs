@@ -112,6 +112,7 @@ fn request(ui: &mut Ui, save: bool) {
         return;
     }
     let selected = ui.settings.meetings.summaries;
+    let model = ui.settings.meetings.opencode_model.clone();
     let Some(editor) = &mut ui.meetings.names else {
         return;
     };
@@ -145,7 +146,9 @@ fn request(ui: &mut Ui, save: bool) {
             let outcome = if save {
                 snapshot.save(&id, &values).map(|()| Reply::Saved)
             } else {
-                snapshot.suggest(&id, selected).map(Reply::Suggestions)
+                snapshot
+                    .suggest(&id, selected, model.as_deref())
+                    .map(Reply::Suggestions)
             };
             let _ = tx.send(outcome.unwrap_or(Reply::Failed));
             if let Some(wake) = wake {
@@ -268,7 +271,17 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
         .iter()
         .zip(&editor.fields)
         .any(|(v, f)| v.name.is_none() && f.text.trim().is_empty());
-    if can_suggest && !editor.saving {
+    if (can_suggest || busy) && !editor.saving {
+        let selected = match selected {
+            MeetingSummaries::Mac if !apple_intelligence_here(ui) => MeetingSummaries::Off,
+            MeetingSummaries::OpenCode
+                if crate::policy::Policy::current()
+                    .locks(crate::policy::Lock::OpenCodeProcessing) =>
+            {
+                MeetingSummaries::Off
+            }
+            other => other,
+        };
         let label = match selected {
             MeetingSummaries::OpenCode => tr("Sends transcript excerpts to your OpenCode model"),
             MeetingSummaries::Mac => tr("Uses Apple Intelligence on this Mac"),

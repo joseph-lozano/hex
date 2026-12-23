@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::speakers::{NameSource, SpeakerId};
 use super::write::MeetingWrite;
-use super::write::markdown::{RewritePolicy, rewrite};
+use super::write::markdown::{RewriteOutcome, RewritePolicy, rewrite};
 use super::{
     MeetingManifest, MeetingSource, MeetingStatus, SpeakerName, Speakers, TranscriptEntry,
 };
@@ -94,7 +94,12 @@ impl Snapshot {
         Ok(entries)
     }
 
-    pub fn suggest(&self, id: &str, selected: MeetingSummaries) -> Result<Vec<Suggestion>> {
+    pub fn suggest(
+        &self,
+        id: &str,
+        selected: MeetingSummaries,
+        model: Option<&str>,
+    ) -> Result<Vec<Suggestion>> {
         ensure!(
             enabled() && super::delete::plausible_id(id) && selected != MeetingSummaries::Off,
             "suggestions disabled"
@@ -108,10 +113,16 @@ impl Snapshot {
         let directory = super::root()?.join(id);
         let manifest = super::read_manifest(&directory)?;
         let entries = self.entries(&directory, &manifest)?;
-        let budget = super::notes::excerpt_budget(super::generator::context_tokens(), 48_000);
+        let tokens = match selected {
+            MeetingSummaries::OpenCode => super::generator::OPENCODE_CONTEXT_TOKENS,
+            #[cfg(target_os = "macos")]
+            MeetingSummaries::Mac => crate::apple_intelligence::context_tokens(),
+            _ => color_eyre::eyre::bail!("no summary provider"),
+        };
+        let budget = super::notes::excerpt_budget(tokens, 48_000);
         let excerpt = super::notes::excerpt(&entries, manifest.labels(), budget);
         let answer: Answer =
-            super::generator::suggest_names(selected, INSTRUCTIONS, &excerpt.text, SHAPE)
+            super::generator::suggest_names(selected, model, INSTRUCTIONS, &excerpt.text, SHAPE)
                 .map_err(|_| color_eyre::eyre::eyre!("speaker suggestions unavailable"))?;
         Ok(self.review(answer, &excerpt.text))
     }
@@ -142,9 +153,9 @@ impl Snapshot {
                     }
                     let (_, words) = turn.split_once(": ")?;
                     let found = words.match_indices(name.as_str()).any(|(pos, _)| {
-                        !words[..pos].ends_with(char::is_alphanumeric)
+                        !words[..pos].ends_with(super::radar::is_word_char)
                             && !words[pos + name.as_str().len()..]
-                                .starts_with(char::is_alphanumeric)
+                                .starts_with(super::radar::is_word_char)
                     });
                     let nearby = lines[i..]
                         .iter()
@@ -175,7 +186,6 @@ impl Snapshot {
         let mut writer = MeetingWrite::claim(directory)?;
         writer.update(|manifest| {
             let entries = self.entries(directory, manifest)?;
-            let previous = super::markdown::transcript_markdown(manifest, &entries);
             for (voice, name) in self.voices.iter().zip(names) {
                 let speaker = manifest
                     .speakers
@@ -192,8 +202,14 @@ impl Snapshot {
             }
             // The table is authoritative. Never rewrite the recorded lines
             // or assign a new id. Keep summaries, chapters and previous intact.
-            if let Err(error) = refresh_markdown(directory, manifest, &entries, &previous) {
-                manifest.export_error = Some(error.to_string());
+            write_folder_transcript(directory, manifest, &entries)?;
+            if manifest.export_path.is_some() {
+                super::write_manifest(directory, manifest)?;
+                match refresh_export(manifest, &entries) {
+                    Ok(RewriteOutcome::NotOwned) => {}
+                    Ok(_) => manifest.export_error = None,
+                    Err(error) => manifest.export_error = Some(error.to_string()),
+                }
             }
             Ok(())
         })?;
@@ -201,36 +217,48 @@ impl Snapshot {
     }
 }
 
-fn refresh_markdown(
+fn write_folder_transcript(
     directory: &Path,
-    manifest: &mut MeetingManifest,
+    manifest: &MeetingManifest,
     entries: &[TranscriptEntry],
-    previous: &str,
 ) -> Result<()> {
     use std::fmt::Write;
     let mut body = format!("# {}\n\n", super::display_title(manifest));
+    let labels = super::Labels::by_track(&manifest.speakers);
     for entry in entries {
-        writeln!(
-            body,
-            "{}",
-            super::markdown::folder_line(manifest.labels(), entry)
-        )?;
+        writeln!(body, "{}", super::markdown::folder_line(labels, entry))?;
     }
     crate::durable::write_private(&directory.join("transcript.md"), body.as_bytes())?;
-    if let Some(path) = manifest.export_path.as_ref().filter(|path| path.exists()) {
-        // Keep the notes block, metadata and tags exactly as they were.
-        let turns = super::markdown::transcript_markdown(manifest, entries);
-        rewrite(
-            path,
-            &mut manifest.export_sha256,
-            RewritePolicy::WholeFileIfOwned,
-            |old| match old.strip_suffix(&format!("\n## Transcript\n\n{previous}\n\n")) {
-                Some(header) => format!("{header}\n## Transcript\n\n{turns}\n\n"),
-                None => old.to_string(),
-            },
-        )?;
-    }
     Ok(())
+}
+
+fn refresh_export(
+    manifest: &mut MeetingManifest,
+    entries: &[TranscriptEntry],
+) -> Result<RewriteOutcome> {
+    let turns = super::markdown::transcript_markdown(manifest, entries);
+    let path = manifest.export_path.as_ref().unwrap();
+    ensure!(path.is_file(), "the Markdown file is missing");
+    // The hash proves ownership even after a missed export. Keep the entire
+    // header (notes, tags, metadata) and replace only the transcript section.
+    let mut found = false;
+    let outcome = rewrite(
+        path,
+        &mut manifest.export_sha256,
+        RewritePolicy::WholeFileIfOwned,
+        |old| match old.split_once("\n## Transcript\n\n") {
+            Some((header, _)) => {
+                found = true;
+                format!("{header}\n## Transcript\n\n{turns}\n\n")
+            }
+            None => old.to_string(),
+        },
+    )?;
+    ensure!(
+        found || outcome == RewriteOutcome::NotOwned,
+        "missing transcript section"
+    );
+    Ok(outcome)
 }
 
 pub(crate) struct Suggestion {
@@ -290,6 +318,17 @@ mod tests {
         assert_eq!(found[0].number, 4);
         assert_eq!(found[0].evidence, "00:01 · Alex, ready?");
         assert!(review(vec![correct(), correct()]).is_empty());
+        assert_eq!(
+            snapshot
+                .review(
+                    Answer {
+                        names: vec![candidate(4, "田中", "00:03")]
+                    },
+                    "[00:03] Speaker 4: 田中です"
+                )
+                .len(),
+            1
+        );
         for bad in [
             candidate(1, "Alex", "00:01"),
             candidate(4, "Al", "00:01"),
@@ -363,8 +402,27 @@ mod tests {
         assert_eq!(meeting::notes::summary_entries(&dir).unwrap(), entries);
         assert!(snapshot.save_in(&dir, &[None]).is_err(), "stale editor");
         let named = Snapshot::new(&saved.speakers, &entries).unwrap();
+        let offline = dir.join("disconnected.md");
+        fs::rename(&export, &offline).unwrap();
+        named.save_in(&dir, &[SpeakerName::parse("Robin")]).unwrap();
+        let missed = meeting::read_manifest(&dir).unwrap();
+        assert!(missed.export_error.is_some());
+        fs::rename(&offline, &export).unwrap();
+        Snapshot::new(&missed.speakers, &entries)
+            .unwrap()
+            .save_in(&dir, &[SpeakerName::parse("Sam")])
+            .unwrap();
+        let repaired = meeting::read_manifest(&dir).unwrap();
+        assert!(repaired.export_error.is_none());
+        assert_eq!(
+            fs::read_to_string(&export).unwrap(),
+            contents.replace("Speaker 4", "Sam")
+        );
         fs::write(&export, "Personal edit").unwrap();
-        named.save_in(&dir, &[None]).unwrap();
+        Snapshot::new(&repaired.speakers, &entries)
+            .unwrap()
+            .save_in(&dir, &[None])
+            .unwrap();
         assert_eq!(fs::read_to_string(&export).unwrap(), "Personal edit");
         let cleared = meeting::read_manifest(&dir).unwrap();
         assert_eq!(cleared.speakers.display(&speaker), Some("Speaker 4"));

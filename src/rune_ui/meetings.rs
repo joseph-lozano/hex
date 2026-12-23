@@ -725,7 +725,11 @@ fn recording_action(ui: &Ui, p: Paint) -> El {
             p,
             "start-meeting",
             tr("Start recording"),
-            ButtonKind::Primary,
+            if pane.names.is_some() {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Primary
+            },
             |ui: &mut Ui, _| start(ui),
         ),
     };

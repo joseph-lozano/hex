@@ -148,7 +148,7 @@ fn is_cjk(ch: char) -> bool {
 /// Characters that form continuous word interiors in alphabetic scripts;
 /// apostrophes, hyphens, spaces, and punctuation act as boundaries so `"Alex"`
 /// matches `"Alex's"` while rejecting `"Alexander"`.
-fn is_word_char(ch: char) -> bool {
+pub(super) fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() && !is_cjk(ch)
 }
 

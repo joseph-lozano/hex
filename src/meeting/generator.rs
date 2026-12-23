@@ -18,7 +18,7 @@ use crate::dictation::processor::Model;
 pub(crate) mod plain;
 
 /// OpenCode's models take far more than any excerpt Hex sends.
-const OPENCODE_CONTEXT_TOKENS: usize = 32_000;
+pub(super) const OPENCODE_CONTEXT_TOKENS: usize = 32_000;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 pub struct GeneratedNotes {
@@ -181,6 +181,7 @@ pub(crate) fn generate_notes(
                 prompt,
                 r#"{"title": "...", "summary": "..."}"#,
                 timeout,
+                summary_model(),
             )?;
             Ok(GeneratedNotes {
                 written_by: Some(NotesWriter::OpenCode {
@@ -196,38 +197,33 @@ pub(crate) fn generate_notes(
 /// fallback or switch providers while the excerpt is being prepared.
 pub(super) fn suggest_names<T: DeserializeOwned>(
     selected: MeetingSummaries,
+    selected_model: Option<&str>,
     instructions: &str,
     prompt: &str,
     shape: &str,
 ) -> Result<T, GenerationError> {
     let timeout = Duration::from_secs(60);
     let unavailable = || GenerationError::Failed("Speaker suggestions unavailable".into());
-    if selected == MeetingSummaries::Off || selected != crate::app_settings::meeting_summaries() {
-        return Err(unavailable());
-    }
-    let writer = decide(
-        selected,
-        on_this_mac,
-        crate::desktop::opencode_service::running,
-    )
-    .map_err(GenerationError::Failed)?;
     if !super::speaker_names::enabled() || selected != crate::app_settings::meeting_summaries() {
         return Err(unavailable());
     }
-    match writer {
+    match selected {
         #[cfg(target_os = "macos")]
-        Writer::AppleIntelligence => {
+        MeetingSummaries::Mac => {
+            on_this_mac().map_err(GenerationError::Failed)?;
             let instructions = format!("{instructions} Return only JSON shaped like {shape}.");
             let text =
                 crate::apple_intelligence::generate_text(&instructions, prompt, 0.0, timeout)?;
             parse_json(&text)
         }
-        Writer::OpenCode
+        MeetingSummaries::OpenCode
             if !crate::policy::Policy::current().locks(crate::policy::Lock::OpenCodeProcessing) =>
         {
-            opencode(instructions, prompt, shape, timeout)
+            let model = suggestion_model(selected_model).ok_or_else(unavailable)?;
+            opencode_reporting(instructions, prompt, shape, timeout, model)
+                .map(|(answer, _)| answer)
         }
-        Writer::OpenCode => Err(unavailable()),
+        _ => Err(unavailable()),
     }
 }
 
@@ -297,7 +293,8 @@ fn opencode<T: DeserializeOwned>(
     shape: &str,
     timeout: Duration,
 ) -> Result<T, GenerationError> {
-    opencode_reporting(instructions, prompt, shape, timeout).map(|(answer, _)| answer)
+    opencode_reporting(instructions, prompt, shape, timeout, summary_model())
+        .map(|(answer, _)| answer)
 }
 
 /// [`opencode`], with the model that answered when Hex named one.
@@ -306,6 +303,7 @@ fn opencode_reporting<T: DeserializeOwned>(
     prompt: &str,
     shape: &str,
     timeout: Duration,
+    model: Option<Model>,
 ) -> Result<(T, Option<Model>), GenerationError> {
     let request = format!(
         "{instructions}\n\n{prompt}\n\nAnswer with only a JSON object shaped like {shape}, \
@@ -314,7 +312,7 @@ fn opencode_reporting<T: DeserializeOwned>(
     let cancelled = AtomicBool::new(false);
     // Exactly the chosen model, whose failure is the meeting's notes error;
     // otherwise OpenCode's own default model, and never the ranked models.
-    let generated = match summary_model() {
+    let generated = match model {
         Some(model) => {
             crate::dictation::processor::generate_text_with(&request, &model, timeout, &cancelled)
                 .map_err(|error| {
@@ -352,7 +350,24 @@ fn summary_model() -> Option<Model> {
         .read()
         .unwrap_or_else(|error| error.into_inner())
         .clone()?;
-    let (provider, id) = parse_model(&saved)?;
+    model_from_id(&saved)
+}
+
+// Only an explicitly unset model permits the service default. Pin the
+// click-time selection so a settings change cannot redirect the excerpt.
+fn suggestion_model(selected: Option<&str>) -> Option<Option<Model>> {
+    let current = SUMMARY_MODEL.read().unwrap_or_else(|e| e.into_inner());
+    if current.as_deref() != selected {
+        return None;
+    }
+    match selected {
+        None => Some(None),
+        Some(id) => model_from_id(id).map(Some),
+    }
+}
+
+fn model_from_id(saved: &str) -> Option<Model> {
+    let (provider, id) = parse_model(saved)?;
     Some(Model {
         provider: provider.into(),
         id: id.into(),
@@ -445,7 +460,13 @@ mod tests {
     fn a_saved_summary_model_is_used() {
         set_summary_model(Some("openai/gpt-5"));
         assert_eq!(summary_model().map(|model| model.id), Some("gpt-5".into()));
+        assert!(suggestion_model(Some("other/model")).is_none());
+        assert!(suggestion_model(None).is_none());
+        assert!(suggestion_model(Some("openai/gpt-5")).unwrap().is_some());
+        set_summary_model(Some("invalid"));
+        assert!(suggestion_model(Some("invalid")).is_none());
         set_summary_model(None);
+        assert_eq!(suggestion_model(None), Some(None));
         assert_eq!(summary_model(), None);
     }
 }

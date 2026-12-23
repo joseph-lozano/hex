@@ -257,7 +257,8 @@ fn pane_content(
         Transcript::loaded(turns(&meeting.entries, meeting.manifest.labels()))
     };
     if meeting.source == crate::meeting::query::TranscriptSource::Final
-        && meeting.status == crate::meeting::MeetingStatus::Complete
+        && meeting.manifest.status == crate::meeting::MeetingStatus::Complete
+        && !meeting.in_progress
         && names_enabled
         && let Transcript::Loaded { names, .. } = &mut transcript
     {

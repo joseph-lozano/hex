@@ -126,14 +126,7 @@ not by word timings: SRT numbers its cues, uses `HH:MM:SS,mmm` times, and
 prefixes the text `You:` or `Them:`; VTT starts with `WEBVTT`, uses
 `HH:MM:SS.mmm` times and `<v You>`/`<v Them>` voice tags, and escapes `&`, `<`,
 and `>`. A remote entry whose speaker the meeting has named carries that name
-in place of `Them`. With Labs › Suggest speaker names enabled, open a completed
-meeting’s menu and choose **Name speakers…** to name numbered voices. Choose
-**Suggest names** to ask the configured summary model for suggestions from
-transcript excerpts. Only **Save** changes the labels. The numbers stay in
-`speakers[].voice` and the saved names have `from: "user"`. Clearing a name
-restores the numbered label. This applies to the current transcript only.
-
-An end before its start is clamped to the start, entries with no text
+in place of `Them`. An end before its start is clamped to the start, entries with no text
 are skipped, and blank lines and `-->` are removed from the text so a cue
 can't break.
 
@@ -143,6 +136,15 @@ transcripts and stored notes. Quoted phrases constrain the search. `--meeting ID
 `--since`, `--until`, and `--limit` (default 10, maximum 50) are supported;
 output is text, or `MeetingSearch` with `--json`. Search for a timestamp, then
 read around it with `show --from/--to`.
+
+## Speaker names (Labs)
+
+With Labs › Suggest speaker names enabled, open a completed
+meeting’s menu and choose **Name speakers…** to name numbered voices. Choose
+**Suggest names** to ask the configured summary model for suggestions from
+transcript excerpts. Only **Save** changes the labels. The numbers stay in
+`speakers[].voice` and the saved names have `from: "user"`. Clearing a name
+restores the numbered label. This applies to the current transcript only.
 
 ## Meeting tags (Labs)
 
