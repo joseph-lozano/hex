@@ -393,7 +393,8 @@ impl MeetingsPane {
         let previous = self.active().map(|meeting| meeting.id.clone());
         if let Some(active) = active {
             self.start_pending = false;
-            if previous.as_deref() != Some(active.id.as_str()) {
+            // Following a new recording would discard the open speaker draft.
+            if self.names.is_none() && previous.as_deref() != Some(active.id.as_str()) {
                 self.select(active.id.clone());
             }
         }

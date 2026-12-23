@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use super::speakers::{NameSource, SpeakerId};
 use super::write::MeetingWrite;
-use super::write::markdown::{RewriteOutcome, RewritePolicy, rewrite};
+use super::write::markdown::{RewritePolicy, rewrite};
 use super::{
     MeetingManifest, MeetingSource, MeetingStatus, SpeakerName, Speakers, TranscriptEntry,
 };
@@ -206,8 +206,10 @@ impl Snapshot {
             if manifest.export_path.is_some() {
                 super::write_manifest(directory, manifest)?;
                 match refresh_export(manifest, &entries) {
-                    Ok(RewriteOutcome::NotOwned) => {}
-                    Ok(_) => manifest.export_error = None,
+                    Ok(()) => {
+                        manifest.export_error = None;
+                        super::notes_file::refresh(manifest);
+                    }
                     Err(error) => manifest.export_error = Some(error.to_string()),
                 }
             }
@@ -232,32 +234,34 @@ fn write_folder_transcript(
     Ok(())
 }
 
-fn refresh_export(
-    manifest: &mut MeetingManifest,
-    entries: &[TranscriptEntry],
-) -> Result<RewriteOutcome> {
-    let turns = super::markdown::transcript_markdown(manifest, entries);
-    let path = manifest.export_path.as_ref().unwrap();
-    // The hash proves ownership even after a missed export. Keep the entire
-    // header (notes, tags, metadata) and replace only the transcript section.
-    let mut found = false;
-    let outcome = rewrite(
-        path,
-        &mut manifest.export_sha256,
+fn refresh_export(manifest: &mut MeetingManifest, entries: &[TranscriptEntry]) -> Result<()> {
+    // An owned export can predate an offline deletion. Reusing its header
+    // could bring deleted speech back in the generated title or summary.
+    let mut written = manifest.export_sha256.clone();
+    rewrite(
+        manifest.export_path.as_ref().unwrap(),
+        &mut written,
         RewritePolicy::ExistingFileIfOwned,
-        |old| match old.split_once("\n## Transcript\n\n") {
-            Some((header, _)) => {
-                found = true;
-                format!("{header}\n## Transcript\n\n{turns}\n\n")
+        |old| {
+            let mut document = super::markdown::render_document(manifest, entries);
+            // Leave previously exported tags alone while their Lab is off.
+            if !crate::labs::meeting_tags()
+                && let Some((yaml, _)) = old
+                    .strip_prefix("---\n")
+                    .and_then(|s| s.split_once("\n---\n"))
+            {
+                document = format!("---\n{yaml}\n---\n\n{document}");
             }
-            None => old.to_string(),
+            if let Some(notes) = &manifest.notes {
+                let block = super::notes::render_notes_block(notes);
+                let title = super::display_title(manifest);
+                document = super::notes::apply_notes(&document, &title, &title, &block);
+            }
+            document
         },
     )?;
-    ensure!(
-        found || outcome == RewriteOutcome::NotOwned,
-        "missing transcript section"
-    );
-    Ok(outcome)
+    manifest.export_sha256 = written;
+    Ok(())
 }
 
 pub(crate) struct Suggestion {
@@ -361,6 +365,11 @@ mod tests {
         manifest.id = id;
         let (speakers, mut entries) = call();
         manifest.speakers = speakers;
+        manifest.title_source = Some(meeting::TitleSource::Default);
+        let notes = manifest.notes.as_mut().unwrap();
+        notes.title = "Readiness for Alex".into();
+        notes.summary = "Alex was asked whether he was ready.".into();
+        manifest.tags = vec!["Planning".into()];
         let snapshot = Snapshot::new(&manifest.speakers, &entries).unwrap();
         let speaker = entries[1].speaker.as_ref().unwrap().clone();
         meeting::publish_transcript_files(&dir, &manifest, &entries).unwrap();
@@ -369,11 +378,15 @@ mod tests {
             &meeting::markdown::render_document(&manifest, &entries),
             "",
             "",
-            "## Summary\n\nKeep this.\n",
+            &meeting::notes::render_notes_block(manifest.notes.as_ref().unwrap()),
         );
+        let contents = meeting::tags::apply_frontmatter(&contents, &manifest.tags);
         fs::write(&export, &contents).unwrap();
         manifest.export_path = Some(export.clone());
         manifest.export_sha256 = meeting::file_sha256(&export);
+        meeting::notes_file::write_after_notes(&mut manifest, true);
+        let companion = manifest.notes_export_path.clone().unwrap();
+        assert!(fs::read_to_string(&companion).unwrap().contains("Alex"));
         meeting::write_manifest(&dir, &manifest).unwrap();
         let claim = MeetingWrite::claim(&dir).unwrap();
         assert!(snapshot.save_in(&dir, &[None]).is_err());
@@ -418,21 +431,35 @@ mod tests {
             fs::read_to_string(&export).unwrap(),
             contents.replace("Speaker 4", "Sam")
         );
+        // The old export still matches its hash after an offline deletion,
+        // but neither its generated title nor its summary is current.
+        fs::rename(&export, &offline).unwrap();
+        let deleted = meeting::TranscriptEntryKey::of(&entries.remove(0));
+        meeting::edit::delete_in(dir.parent().unwrap(), &repaired.id, &[deleted]).unwrap();
+        fs::rename(&offline, &export).unwrap();
+        let edited = meeting::read_manifest(&dir).unwrap();
+        Snapshot::new(&edited.speakers, &entries)
+            .unwrap()
+            .save_in(&dir, &[SpeakerName::parse("Jay")])
+            .unwrap();
+        let refreshed = fs::read_to_string(&export).unwrap();
+        assert!(!refreshed.contains("Alex"));
+        assert!(!fs::read_to_string(&companion).unwrap().contains("Alex"));
+        assert!(refreshed.contains("Planning"));
+        assert!(refreshed.contains("Jay"));
+        let renamed = meeting::read_manifest(&dir).unwrap();
         fs::write(&export, "Personal edit").unwrap();
-        Snapshot::new(&repaired.speakers, &entries)
+        Snapshot::new(&renamed.speakers, &entries)
             .unwrap()
             .save_in(&dir, &[None])
             .unwrap();
         assert_eq!(fs::read_to_string(&export).unwrap(), "Personal edit");
         let cleared = meeting::read_manifest(&dir).unwrap();
         assert_eq!(cleared.speakers.display(&speaker), Some("Speaker 4"));
-        entries[1].text = "Different version".into();
+        let before = Snapshot::new(&cleared.speakers, &entries).unwrap();
+        entries[0].text = "Different version".into();
         meeting::publish_transcript_files(&dir, &cleared, &entries).unwrap();
-        assert!(
-            snapshot
-                .save_in(&dir, &[SpeakerName::parse("Sam")])
-                .is_err()
-        );
+        assert!(before.save_in(&dir, &[SpeakerName::parse("Sam")]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -2009,6 +2009,11 @@ fn recording_starts_and_stops_from_the_header() {
 #[test]
 fn speaker_names_are_drafts_until_saved_and_manual_editing_works_without_a_model() {
     let mut rt = runtime("meetings-speaker-names", true, PANE_SIZE);
+    // A newly detected recording must leave the open draft in place.
+    let listed = rt.state.meetings.meetings.clone();
+    rt.state.meetings.meetings.retain(|m| !m.status.is_active());
+    rt.state.meetings.adopt(Ok(listed));
+    refresh(&mut rt);
     assert!(rt.find("names-evidence-0").is_some());
     tap(&mut rt, "names-cancel");
     assert!(rt.find("names-save").is_none());
