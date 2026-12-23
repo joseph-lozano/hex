@@ -238,14 +238,13 @@ fn refresh_export(
 ) -> Result<RewriteOutcome> {
     let turns = super::markdown::transcript_markdown(manifest, entries);
     let path = manifest.export_path.as_ref().unwrap();
-    ensure!(path.is_file(), "the Markdown file is missing");
     // The hash proves ownership even after a missed export. Keep the entire
     // header (notes, tags, metadata) and replace only the transcript section.
     let mut found = false;
     let outcome = rewrite(
         path,
         &mut manifest.export_sha256,
-        RewritePolicy::WholeFileIfOwned,
+        RewritePolicy::ExistingFileIfOwned,
         |old| match old.split_once("\n## Transcript\n\n") {
             Some((header, _)) => {
                 found = true;
@@ -407,6 +406,7 @@ mod tests {
         named.save_in(&dir, &[SpeakerName::parse("Robin")]).unwrap();
         let missed = meeting::read_manifest(&dir).unwrap();
         assert!(missed.export_error.is_some());
+        assert!(!export.exists());
         fs::rename(&offline, &export).unwrap();
         Snapshot::new(&missed.speakers, &entries)
             .unwrap()
