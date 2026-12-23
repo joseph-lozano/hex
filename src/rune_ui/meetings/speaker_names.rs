@@ -353,19 +353,30 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
     )
 }
 
+// The numbered speakers answer these questions in the preview transcript.
+const QUESTIONS: [(u32, u64, &str, &str); 3] = [
+    (1, 9_000, "Jay", "how many games are we planning?"),
+    (2, 31_000, "Dax", "how should we prototype it?"),
+    (
+        3,
+        95_000,
+        "Adam",
+        "can you review the build screen proposal?",
+    ),
+];
+
 fn fixture_suggestions() -> Vec<Suggestion> {
-    vec![
-        Suggestion {
-            number: 1,
-            name: SpeakerName::parse("Alex").unwrap(),
-            evidence: "00:09 · Alex, how many games are we planning?".into(),
-        },
-        Suggestion {
-            number: 2,
-            name: SpeakerName::parse("Sam").unwrap(),
-            evidence: "00:31 · Sam, how should we prototype it?".into(),
-        },
-    ]
+    QUESTIONS
+        .into_iter()
+        .map(|(number, ms, name, question)| Suggestion {
+            number,
+            name: SpeakerName::parse(name).unwrap(),
+            evidence: format!(
+                "{} · {name}, {question}",
+                crate::meeting::format_duration(ms)
+            ),
+        })
+        .collect()
 }
 
 pub(in crate::rune_ui) fn scene(ui: &mut Ui) {
@@ -380,22 +391,27 @@ pub(in crate::rune_ui) fn scene(ui: &mut Ui) {
         .find(|m| m.id == id)
         .unwrap();
     let mut speakers = Speakers::default();
-    let entries = [1, 2, 3].map(|number| {
+    let entries = QUESTIONS.map(|(number, ..)| {
         let mut entry = TranscriptEntry::new(MeetingSource::System, 0, 1000, "");
         entry.speaker = Some(speakers.add_voice(VoiceCluster::numbered(number).unwrap()));
         entry
     });
-    if let Transcript::Loaded { names, turns, .. } = &mut meeting.transcript {
-        *names = Snapshot::new(&speakers, &entries).map(Arc::new);
-        for turn in Arc::make_mut(turns) {
-            match turn.start_ms {
-                9000 => turn.text = "Alex, how many games are we planning?".into(),
-                31000 => turn.text = "Sam, how should we prototype it?".into(),
-                40000 => turn.voice = VoiceCluster::numbered(2),
-                101000 => turn.voice = VoiceCluster::numbered(3),
-                _ if !turn.mine => turn.voice = VoiceCluster::numbered(1),
-                _ => {}
+    if let Transcript::Loaded { turns, .. } = &meeting.transcript {
+        let mut turns = turns.to_vec();
+        let mut speaker = 1;
+        for turn in &mut turns {
+            if let Some(&(number, _, name, question)) =
+                QUESTIONS.iter().find(|q| q.1 == turn.start_ms)
+            {
+                turn.text = format!("{name}, {question}");
+                speaker = number;
+            } else if !turn.mine {
+                turn.voice = VoiceCluster::numbered(speaker);
             }
+        }
+        meeting.transcript = Transcript::loaded(turns);
+        if let Transcript::Loaded { names, .. } = &mut meeting.transcript {
+            *names = Snapshot::new(&speakers, &entries).map(Arc::new);
         }
     }
     open(ui, id);
