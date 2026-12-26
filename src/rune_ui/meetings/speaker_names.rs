@@ -227,6 +227,47 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
             "names-hint",
             tr("Review names before saving. Clear a field to keep the number."),
         ));
+    // Above the rows and always shown, so the button stays put as names and
+    // their evidence fill in below it.
+    let can_suggest = editor
+        .snapshot
+        .voices
+        .iter()
+        .zip(&editor.fields)
+        .any(|(v, f)| v.name.is_none() && f.text.trim().is_empty());
+    let selected = match ui.settings.meetings.summaries {
+        MeetingSummaries::Mac if !apple_intelligence_here(ui) => MeetingSummaries::Off,
+        MeetingSummaries::OpenCode
+            if crate::policy::Policy::current().locks(crate::policy::Lock::OpenCodeProcessing) =>
+        {
+            MeetingSummaries::Off
+        }
+        other => other,
+    };
+    let label = match selected {
+        MeetingSummaries::OpenCode => tr("Sends transcript excerpts to your OpenCode model"),
+        MeetingSummaries::Mac => tr("Uses Apple Intelligence on this Mac"),
+        MeetingSummaries::Off => tr("Choose a summary model in Meeting settings for suggestions"),
+    };
+    let mut block = col()
+        .key("names-provider")
+        .gap(8.0)
+        .child(hint("names-privacy", label));
+    if selected != MeetingSummaries::Off {
+        block = block.child(row().key("names-suggest-row").child(button_enabled(
+            p,
+            "names-suggest",
+            if busy && !editor.saving {
+                tr("Working…")
+            } else {
+                tr("Suggest names")
+            },
+            ButtonKind::Secondary,
+            can_suggest && !busy && values.is_some(),
+            |ui, _| request(ui, false),
+        )));
+    }
+    body = body.child(block);
     let mut speakers = col().key("names-rows").gap(8.0);
     for (i, (v, field)) in editor
         .snapshot
@@ -273,51 +314,6 @@ pub(super) fn panel(ui: &Ui, p: Paint, meeting: &Meeting) -> Option<El> {
     }
     if values.is_none() {
         body = body.child(hint("names-invalid", tr("Enter a valid name")));
-    }
-    let selected = ui.settings.meetings.summaries;
-    let can_suggest = editor
-        .snapshot
-        .voices
-        .iter()
-        .zip(&editor.fields)
-        .any(|(v, f)| v.name.is_none() && f.text.trim().is_empty());
-    if (can_suggest || busy) && !editor.saving {
-        let selected = match selected {
-            MeetingSummaries::Mac if !apple_intelligence_here(ui) => MeetingSummaries::Off,
-            MeetingSummaries::OpenCode
-                if crate::policy::Policy::current()
-                    .locks(crate::policy::Lock::OpenCodeProcessing) =>
-            {
-                MeetingSummaries::Off
-            }
-            other => other,
-        };
-        let label = match selected {
-            MeetingSummaries::OpenCode => tr("Sends transcript excerpts to your OpenCode model"),
-            MeetingSummaries::Mac => tr("Uses Apple Intelligence on this Mac"),
-            MeetingSummaries::Off => {
-                tr("Choose a summary model in Meeting settings for suggestions")
-            }
-        };
-        let mut block = col()
-            .key("names-provider")
-            .gap(8.0)
-            .child(hint("names-privacy", label));
-        if selected != MeetingSummaries::Off {
-            block = block.child(row().key("names-suggest-row").child(button_enabled(
-                p,
-                "names-suggest",
-                if busy {
-                    tr("Working…")
-                } else {
-                    tr("Suggest names")
-                },
-                ButtonKind::Secondary,
-                !busy && values.is_some(),
-                |ui, _| request(ui, false),
-            )));
-        }
-        body = body.child(block);
     }
     body = body
         .child(body_heading(p, "names-transcript", tr("Transcript")))

@@ -2015,6 +2015,8 @@ fn speaker_names_are_drafts_until_saved_and_manual_editing_works_without_a_model
     rt.state.meetings.adopt(Ok(listed));
     refresh(&mut rt);
     assert!(rt.find("names-evidence-0").is_some());
+    // The button stays when every name is filled in, so the layout holds still.
+    assert!(rt.find("names-suggest").is_some());
     tap(&mut rt, "names-cancel");
     assert!(rt.find("names-save").is_none());
     rt.state.settings.meetings.summaries = crate::app_settings::MeetingSummaries::Off;
